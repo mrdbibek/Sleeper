@@ -80,6 +80,7 @@ button.on{background:var(--moon2);border-color:var(--moon2);color:#2a1f05;font-w
     <button class="wide" id="cancel" type="button">Cancel timer</button>
 
     <label class="opt"><input type="checkbox" id="fade" checked> Fade the volume out during the last 20 seconds</label>
+    <label class="opt"><input type="checkbox" id="loop" checked> Repeat the song or playlist until the timer ends</label>
     <p class="msg" id="timerMsg" role="status"></p>
   </section>
 
@@ -141,7 +142,15 @@ function loadSong() {
     events: {
       onReady: () => say("loadMsg", "Ready. Press play, then set a timer below."),
       onError: (e) => say("loadMsg", errorText(e.data), true),
-      onStateChange: (e) => { if (e.data === 0 && mode === "song") finish(); }
+      onStateChange: (e) => {
+        if (e.data !== 0) return;
+        if (mode === "song") return finish();
+        if (mode === "time" && $("loop").checked) {
+          const pl = player.getPlaylist && player.getPlaylist();
+          if (pl && pl.length) player.playVideoAt(0);
+          else { player.seekTo(0); player.playVideo(); }
+        }
+      }
     }
   });
 }
