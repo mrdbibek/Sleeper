@@ -1,0 +1,246 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0e1330">
+<title>Sleep Player</title>
+<style>
+:root{--bg:#0e1330;--panel:#171d44;--panel2:#1f2757;--line:#2e3875;--text:#eef0ff;--mute:#9aa3d6;--moon:#ffd98a;--moon2:#f0b95a;--bad:#ff9d9d;color-scheme:dark}
+*{box-sizing:border-box}
+html,body{margin:0}
+body{min-height:100vh;background:radial-gradient(ellipse at 85% -10%,#2c3280 0,transparent 55%),var(--bg);color:var(--text);font:16px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;padding:max(20px,env(safe-area-inset-top)) 16px max(28px,env(safe-area-inset-bottom))}
+main{max-width:460px;margin:0 auto}
+h1{font-size:1.7rem;margin:0;font-weight:750;letter-spacing:-.02em}
+.sub{color:var(--mute);margin:2px 0 20px}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:22px;padding:16px;margin-bottom:14px}
+.row{display:flex;gap:8px}
+input[type=text],input[type=number]{flex:1;min-width:0;background:var(--bg);border:1px solid var(--line);border-radius:14px;color:var(--text);font:inherit;padding:12px 14px}
+input::placeholder{color:#6872aa}
+button{font:inherit;color:var(--text);background:var(--panel2);border:1px solid var(--line);border-radius:14px;padding:12px 14px;cursor:pointer;transition:transform .08s,background .15s}
+button:active{transform:scale(.97)}
+button:focus-visible,input:focus-visible{outline:2px solid var(--moon);outline-offset:2px}
+button.go{background:var(--moon);border-color:var(--moon);color:#2a1f05;font-weight:700}
+button.on{background:var(--moon2);border-color:var(--moon2);color:#2a1f05;font-weight:700}
+#stage{margin-top:12px;aspect-ratio:16/9;border-radius:16px;overflow:hidden;background:#080b1f;display:none}
+#stage.show{display:block}
+#stage iframe{width:100%;height:100%;border:0}
+.msg{min-height:1.4em;margin:10px 2px 0;font-size:.92rem;color:var(--mute)}
+.msg.bad{color:var(--bad)}
+.dial{position:relative;width:200px;height:200px;margin:4px auto 16px}
+.dial svg{width:100%;height:100%;transform:rotate(-90deg)}
+.dial circle{fill:none;stroke-width:10}
+.track{stroke:var(--panel2)}
+#arc{stroke:var(--moon);stroke-linecap:round;transition:stroke-dashoffset .5s linear}
+.read{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center}
+#time{font-size:2.6rem;font-weight:750;font-variant-numeric:tabular-nums;letter-spacing:-.02em}
+#label{color:var(--mute);font-size:.88rem;max-width:130px;text-align:center}
+.grid{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-bottom:8px}
+.wide{width:100%;margin-top:8px}
+.opt{display:flex;align-items:center;gap:10px;margin-top:14px;color:var(--mute);font-size:.92rem}
+.opt input{width:20px;height:20px;accent-color:var(--moon2)}
+.tip{color:var(--mute);font-size:.85rem;margin:6px 4px 0}
+@media (prefers-reduced-motion:reduce){#arc,button{transition:none}}
+</style>
+</head>
+<body>
+<main>
+  <h1>Sleep Player</h1>
+  <p class="sub">Play a YouTube song and let it stop by itself.</p>
+
+  <section class="card">
+    <div class="row">
+      <input type="text" id="url" placeholder="Paste a YouTube link" inputmode="url" autocomplete="off" aria-label="YouTube link">
+      <button id="paste" type="button">Paste</button>
+    </div>
+    <button class="go wide" id="load" type="button">Load song</button>
+    <div id="stage"></div>
+    <p class="msg" id="loadMsg" role="status"></p>
+  </section>
+
+  <section class="card">
+    <div class="dial">
+      <svg viewBox="0 0 100 100" aria-hidden="true">
+        <circle class="track" cx="50" cy="50" r="45"></circle>
+        <circle id="arc" cx="50" cy="50" r="45" stroke-dasharray="282.74" stroke-dashoffset="282.74"></circle>
+      </svg>
+      <div class="read"><div id="time">--:--</div><div id="label">No timer set</div></div>
+    </div>
+
+    <div class="grid">
+      <button type="button" data-min="10">10 min</button>
+      <button type="button" data-min="15">15 min</button>
+      <button type="button" data-min="30">30 min</button>
+    </div>
+    <div class="row">
+      <input type="number" id="custom" min="1" max="600" inputmode="numeric" placeholder="Custom minutes" aria-label="Custom minutes">
+      <button id="setCustom" type="button">Start</button>
+    </div>
+    <button class="wide" id="song" type="button">Stop after this song</button>
+    <button class="wide" id="cancel" type="button">Cancel timer</button>
+
+    <label class="opt"><input type="checkbox" id="fade" checked> Fade the volume out during the last 20 seconds</label>
+    <p class="msg" id="timerMsg" role="status"></p>
+  </section>
+
+  <p class="tip">Tip: keep this page open. In Brave, tap the menu and choose Add to Home screen to use it like an app.</p>
+</main>
+
+<script src="https://www.youtube.com/iframe_api"></script>
+<script>
+const $ = (id) => document.getElementById(id);
+const CIRC = 282.74;
+let player = null, tick = null, mode = null, endAt = 0, total = 0, vol = 100, activeBtn = null;
+
+function say(id, text, bad) {
+  const el = $(id);
+  el.textContent = text || "";
+  el.className = "msg" + (bad ? " bad" : "");
+}
+
+function parseLink(raw) {
+  let v = null, l = null;
+  try {
+    const s = raw.trim();
+    const u = new URL(s.includes("://") ? s : "https://" + s);
+    const h = u.hostname.replace(/^(www|m|music)\./, "");
+    l = u.searchParams.get("list");
+    if (h === "youtu.be") v = u.pathname.slice(1).split("/")[0];
+    else if (h === "youtube.com") {
+      v = u.searchParams.get("v");
+      const m = u.pathname.match(/^\/(shorts|embed|live)\/([\w-]{11})/);
+      if (m) v = m[2];
+    } else return { v: null, l: null };
+  } catch (e) {}
+  if (v && !/^[\w-]{11}$/.test(v)) v = null;
+  return { v, l };
+}
+
+function loadSong() {
+  const { v, l } = parseLink($("url").value);
+  if (!v && !l) {
+    say("loadMsg", "That doesn’t look like a YouTube link. Copy it from YouTube’s Share button and paste it again.", true);
+    return;
+  }
+  if (!window.YT || !YT.Player) {
+    say("loadMsg", "The YouTube player hasn’t loaded. Check your internet connection and reload this page.", true);
+    return;
+  }
+  stopTimer(true);
+  if (player) { try { player.destroy(); } catch (e) {} player = null; }
+  const stage = $("stage");
+  stage.className = "show";
+  stage.innerHTML = '<div id="yt"></div>';
+  const playerVars = { playsinline: 1, rel: 0, autoplay: 1 };
+  if (l) { playerVars.list = l; if (!v) playerVars.listType = "playlist"; }
+  say("loadMsg", "Loading…");
+  player = new YT.Player("yt", {
+    videoId: v || undefined,
+    width: "100%", height: "100%",
+    playerVars,
+    events: {
+      onReady: () => say("loadMsg", "Ready. Press play, then set a timer below."),
+      onError: (e) => say("loadMsg", errorText(e.data), true),
+      onStateChange: (e) => { if (e.data === 0 && mode === "song") finish(); }
+    }
+  });
+}
+
+function errorText(code) {
+  if (code === 101 || code === 150) return "The owner of this video doesn’t allow it to play on other sites. Try a different version of the song.";
+  if (code === 100) return "This video was removed or is private. Try another link.";
+  if (code === 2) return "The link has an invalid video ID. Copy the link again from YouTube.";
+  return "This video can’t be played here. Try another link.";
+}
+
+function needPlayer() {
+  if (!player || !player.getDuration) {
+    say("timerMsg", "Load a song first, then start the timer.", true);
+    return false;
+  }
+  return true;
+}
+
+function mark(btn) {
+  if (activeBtn) activeBtn.classList.remove("on");
+  activeBtn = btn;
+  if (btn) btn.classList.add("on");
+}
+
+function begin(m, btn) {
+  stopTimer(true);
+  mode = m;
+  vol = player.getVolume();
+  mark(btn);
+  tick = setInterval(update, 500);
+  update();
+}
+
+function startTime(min, btn) {
+  if (!needPlayer()) return;
+  total = min * 60000;
+  endAt = Date.now() + total;
+  begin("time", btn);
+  say("timerMsg", "Music will pause in " + min + (min === 1 ? " minute." : " minutes."));
+}
+
+function startSong() {
+  if (!needPlayer()) return;
+  if (!(player.getDuration() > 0)) {
+    say("timerMsg", "Start the song first so its length is known. Live streams have no end.", true);
+    return;
+  }
+  begin("song", $("song"));
+  say("timerMsg", "Music will pause when this song ends.");
+}
+
+function update() {
+  if (!player || !player.getDuration) return stopTimer(true);
+  let left, span;
+  if (mode === "time") { left = endAt - Date.now(); span = total; }
+  else { span = player.getDuration() * 1000; left = span - player.getCurrentTime() * 1000; }
+  if (left <= (mode === "song" ? 1000 : 0)) return finish();
+  if ($("fade").checked && left < 20000) player.setVolume(Math.max(0, Math.round(vol * left / 20000)));
+  const s = Math.ceil(left / 1000);
+  const hh = Math.floor(s / 3600), mm = Math.floor((s % 3600) / 60), ss = s % 60;
+  $("time").textContent = (hh ? hh + ":" + String(mm).padStart(2, "0") : mm) + ":" + String(ss).padStart(2, "0");
+  $("label").textContent = mode === "song" ? "left in this song" : "until music pauses";
+  $("arc").style.strokeDashoffset = CIRC * (1 - Math.min(1, left / span));
+}
+
+function finish() {
+  try { player.pauseVideo(); player.setVolume(vol); } catch (e) {}
+  stopTimer(false);
+  $("time").textContent = "Done";
+  $("label").textContent = "Music paused. Good night.";
+  say("timerMsg", "Music paused.");
+}
+
+function stopTimer(restoreVolume) {
+  clearInterval(tick); tick = null; mode = null; mark(null);
+  if (restoreVolume && player && player.setVolume) { try { player.setVolume(vol); } catch (e) {} }
+  $("time").textContent = "--:--";
+  $("label").textContent = "No timer set";
+  $("arc").style.strokeDashoffset = CIRC;
+}
+
+document.querySelectorAll("button[data-min]").forEach((b) => {
+  b.onclick = () => startTime(Number(b.dataset.min), b);
+});
+$("setCustom").onclick = () => {
+  const m = Math.floor(Number($("custom").value));
+  if (!(m >= 1 && m <= 600)) return say("timerMsg", "Enter a number of minutes between 1 and 600.", true);
+  startTime(m, $("setCustom"));
+};
+$("song").onclick = startSong;
+$("cancel").onclick = () => { stopTimer(true); say("timerMsg", "Timer cancelled."); };
+$("load").onclick = loadSong;
+$("url").addEventListener("keydown", (e) => { if (e.key === "Enter") loadSong(); });
+$("paste").onclick = async () => {
+  try { $("url").value = await navigator.clipboard.readText(); loadSong(); }
+  catch (e) { say("loadMsg", "Couldn’t read the clipboard. Long-press the box and choose Paste instead.", true); }
+};
+document.addEventListener("visibilitychange", () => { if (!document.hidden && tick) update(); });
+</script>
+</body>
+</html>
